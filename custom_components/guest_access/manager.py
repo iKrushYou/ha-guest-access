@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import copy
 from collections import defaultdict, deque
 from dataclasses import dataclass
 import hashlib
@@ -10,12 +11,14 @@ import secrets
 import time
 from typing import Any
 
+from homeassistant.config_entries import ConfigEntry
 from homeassistant.core import Context, HomeAssistant, callback
 from homeassistant.helpers.storage import Store
 from homeassistant.util import dt as dt_util
 
 from .const import (
     AUDIT_MAX,
+    CONF_BASE_URL,
     CONF_COOLDOWN,
     CONF_GUESTS,
     CONF_RATE_PER_MINUTE,
@@ -26,6 +29,7 @@ from .const import (
     EVENT_TRIGGERED,
     FAIL_LIMIT_PER_IP,
     FAIL_WINDOW,
+    G_CREATED,
     G_ENABLED,
     G_ENTITIES,
     G_EXPIRES,
@@ -33,6 +37,7 @@ from .const import (
     G_PIN_HASH,
     G_PIN_SALT,
     G_TOKEN_HASH,
+    PAGE_PATH,
     PIN_FAIL_LIMIT,
 )
 
@@ -108,18 +113,173 @@ class SlidingCounter:
 class GuestAccessManager:
     """Holds guests and enforces every rule for one config entry."""
 
-    def __init__(self, hass: HomeAssistant, options: dict[str, Any]) -> None:
+    def __init__(self, hass: HomeAssistant, entry: ConfigEntry) -> None:
         self.hass = hass
-        self.options = options
-        self._by_hash: dict[str, str] = {
-            g[G_TOKEN_HASH]: gid for gid, g in options.get(CONF_GUESTS, {}).items()
-        }
+        self.entry = entry
+        self.options: dict[str, Any] = copy.deepcopy(dict(entry.options))
+        self.options.setdefault(CONF_GUESTS, {})
+        self._by_hash: dict[str, str] = {}
+        self._reindex()
         self.ip_failures = SlidingCounter(FAIL_WINDOW)
         self.pin_failures = SlidingCounter(FAIL_WINDOW)
         self.guest_actions = SlidingCounter(60)
         self._last_entity_trigger: dict[str, float] = {}
         self._store: Store[dict[str, Any]] = Store(hass, STORAGE_VERSION, f"{DOMAIN}.audit")
         self.audit: list[dict[str, Any]] = []
+
+    def _reindex(self) -> None:
+        self._by_hash = {g[G_TOKEN_HASH]: gid for gid, g in self.options[CONF_GUESTS].items()}
+
+    @callback
+    def _save(self) -> None:
+        """Persist guests and settings without reloading the entry."""
+        self._reindex()
+        self.hass.config_entries.async_update_entry(self.entry, options=copy.deepcopy(self.options))
+
+    # ----- admin operations (called only from admin websocket commands) ----
+
+    @callback
+    def link_for(self, token: str) -> str:
+        base = str(self.options.get(CONF_BASE_URL, "")).rstrip("/")
+        return f"{base}{PAGE_PATH}#{token}"
+
+    @callback
+    def list_guests(self) -> dict[str, Any]:
+        now = dt_util.utcnow()
+        guests = []
+        for gid, g in self.options[CONF_GUESTS].items():
+            expires = g.get(G_EXPIRES)
+            expired = bool(expires and dt_util.parse_datetime(expires) <= now)
+            names = {}
+            for entity_id in g.get(G_ENTITIES, []):
+                st = self.hass.states.get(entity_id)
+                names[entity_id] = (st and st.attributes.get("friendly_name")) or entity_id
+            last = next(
+                (e["time"] for e in reversed(self.audit) if e.get("event") == "triggered" and e.get("guest_id") == gid),
+                None,
+            )
+            guests.append(
+                {
+                    "id": gid,
+                    "name": g[G_NAME],
+                    "entities": list(g.get(G_ENTITIES, [])),
+                    "entity_names": names,
+                    "expires": expires,
+                    "enabled": g.get(G_ENABLED, True),
+                    "expired": expired,
+                    "has_pin": bool(g.get(G_PIN_HASH)),
+                    "created": g.get(G_CREATED),
+                    "last_used": last,
+                }
+            )
+        guests.sort(key=lambda x: x["name"].lower())
+        return {
+            "guests": guests,
+            "settings": {
+                CONF_BASE_URL: self.options.get(CONF_BASE_URL, ""),
+                CONF_RATE_PER_MINUTE: self.rate_per_minute,
+                CONF_COOLDOWN: self.cooldown,
+            },
+        }
+
+    @callback
+    def save_guest(self, data: dict[str, Any]) -> dict[str, Any]:
+        """Create or update a guest. Returns {id, link?}."""
+        guest_id = data.get("guest_id")
+        existing = guest_id is not None
+        if existing and guest_id not in self.options[CONF_GUESTS]:
+            raise GuestError(404, "Unknown guest.")
+        name = str(data.get("name", "")).strip()
+        if not name or len(name) > 60:
+            raise GuestError(400, "Enter a name (60 characters or fewer).")
+        entities = data.get("entities") or []
+        if (
+            not isinstance(entities, list)
+            or not entities
+            or len(entities) > 20
+            or any(not isinstance(e, str) or e.split(".", 1)[0] not in DOMAIN_ACTIONS for e in entities)
+        ):
+            raise GuestError(400, "Pick at least one device (locks, buttons, scripts, scenes, switches or covers).")
+        expires = None
+        if data.get("expires"):
+            parsed = dt_util.parse_datetime(str(data["expires"]))
+            if parsed is None:
+                raise GuestError(400, "That expiry date isn't valid.")
+            if parsed.tzinfo is None:
+                parsed = parsed.replace(tzinfo=dt_util.get_default_time_zone())
+            parsed = dt_util.as_utc(parsed)
+            if parsed <= dt_util.utcnow():
+                raise GuestError(400, "Pick an expiry time in the future.")
+            expires = parsed.isoformat()
+        pin = str(data.get("pin") or "").strip()
+        if pin and (not pin.isdigit() or not 4 <= len(pin) <= 8):
+            raise GuestError(400, "A PIN must be 4 to 8 digits.")
+
+        result: dict[str, Any] = {}
+        if existing:
+            guest = self.options[CONF_GUESTS][guest_id]
+        else:
+            guest_id = secrets.token_hex(4)
+            token = new_token()
+            guest = {G_ENABLED: True, G_CREATED: dt_util.utcnow().isoformat(), G_TOKEN_HASH: hash_token(token)}
+            self.options[CONF_GUESTS][guest_id] = guest
+            result["link"] = self.link_for(token)
+        guest[G_NAME] = name
+        guest[G_ENTITIES] = list(dict.fromkeys(entities))
+        guest[G_EXPIRES] = expires
+        if pin:
+            guest[G_PIN_HASH], guest[G_PIN_SALT] = hash_pin(pin)
+        elif data.get("remove_pin"):
+            guest.pop(G_PIN_HASH, None)
+            guest.pop(G_PIN_SALT, None)
+        self._save()
+        self._record(event="guest_saved", guest=name, guest_id=guest_id)
+        result["id"] = guest_id
+        return result
+
+    @callback
+    def new_link(self, guest_id: str) -> str:
+        guest = self._guest(guest_id)
+        token = new_token()
+        guest[G_TOKEN_HASH] = hash_token(token)
+        self._save()
+        self._record(event="new_link", guest=guest[G_NAME], guest_id=guest_id)
+        return self.link_for(token)
+
+    @callback
+    def set_enabled(self, guest_id: str, enabled: bool) -> None:
+        guest = self._guest(guest_id)
+        guest[G_ENABLED] = enabled
+        self._save()
+        self._record(event="turned_on" if enabled else "turned_off", guest=guest[G_NAME], guest_id=guest_id)
+
+    @callback
+    def delete_guest(self, guest_id: str) -> None:
+        guest = self._guest(guest_id)
+        del self.options[CONF_GUESTS][guest_id]
+        self._save()
+        self._record(event="guest_deleted", guest=guest[G_NAME], guest_id=guest_id)
+
+    @callback
+    def save_settings(self, data: dict[str, Any]) -> None:
+        url = str(data.get(CONF_BASE_URL, "")).strip().rstrip("/")
+        if not url.startswith(("https://", "http://")):
+            raise GuestError(400, "Enter the full address, starting with https://")
+        try:
+            rate = int(data[CONF_RATE_PER_MINUTE])
+            cooldown = int(data[CONF_COOLDOWN])
+        except (KeyError, TypeError, ValueError) as err:
+            raise GuestError(400, "Limits must be numbers.") from err
+        if not 1 <= rate <= 30 or not 0 <= cooldown <= 600:
+            raise GuestError(400, "Presses per minute: 1 to 30. Wait between presses: 0 to 600 seconds.")
+        self.options.update({CONF_BASE_URL: url, CONF_RATE_PER_MINUTE: rate, CONF_COOLDOWN: cooldown})
+        self._save()
+
+    def _guest(self, guest_id: str) -> dict[str, Any]:
+        guest = self.options[CONF_GUESTS].get(guest_id)
+        if guest is None:
+            raise GuestError(404, "Unknown guest.")
+        return guest
 
     async def async_load(self) -> None:
         data = await self._store.async_load()
@@ -244,7 +404,7 @@ class GuestAccessManager:
             self._record(event="error", guest=guest.name, entity_id=entity_id, ip=ip, error=str(err))
             raise GuestError(502, "It didn't work. Try again.") from err
 
-        self._record(event="triggered", guest=guest.name, entity_id=entity_id, ip=ip)
+        self._record(event="triggered", guest=guest.name, guest_id=guest.guest_id, entity_id=entity_id, ip=ip)
         self.hass.bus.async_fire(
             EVENT_TRIGGERED,
             {"guest": guest.name, "entity_id": entity_id, "service": f"{domain}.{service}"},

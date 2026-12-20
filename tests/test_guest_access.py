@@ -44,20 +44,11 @@ async def setup(hass: HomeAssistant):
 
 
 async def add_guest(hass, entry, **extra):
-    result = await hass.config_entries.options.async_init(entry.entry_id)
-    assert result["type"] is FlowResultType.MENU
-    result = await hass.config_entries.options.async_configure(result["flow_id"], {"next_step_id": "add_guest"})
-    result = await hass.config_entries.options.async_configure(
-        result["flow_id"], {"name": "Brooke", "entities": [BUZZER], **extra}
-    )
-    assert result["type"] is FlowResultType.FORM, result
-    assert result["step_id"] == "show_link"
-    link = result["description_placeholders"]["link"]
-    assert link.startswith("https://ha.example.com/guest_access#")
-    result = await hass.config_entries.options.async_configure(result["flow_id"], {})
-    assert result["type"] is FlowResultType.CREATE_ENTRY
+    manager = hass.data[DOMAIN]
+    res = manager.save_guest({"name": "Brooke", "entities": [BUZZER], **extra})
+    assert res["link"].startswith("https://ha.example.com/guest_access#")
     await hass.async_block_till_done()
-    return link.split("#", 1)[1]
+    return res["link"].split("#", 1)[1]
 
 
 def auth(token):
@@ -168,36 +159,20 @@ async def test_expiry(hass, setup, hass_client_no_auth, freezer: FrozenDateTimeF
 async def test_revoke_and_new_link(hass, setup, hass_client_no_auth):
     entry, calls = setup
     token = await add_guest(hass, entry)
+    manager = hass.data[DOMAIN]
     guest_id = next(iter(entry.options["guests"]))
     client = await hass_client_no_auth()
 
-    # Turn off
-    result = await hass.config_entries.options.async_init(entry.entry_id)
-    result = await hass.config_entries.options.async_configure(result["flow_id"], {"next_step_id": "manage"})
-    result = await hass.config_entries.options.async_configure(result["flow_id"], {"guest": guest_id, "action": "toggle"})
-    assert result["type"] is FlowResultType.CREATE_ENTRY
-    await hass.async_block_till_done()
+    manager.set_enabled(guest_id, False)
     assert (await client.get("/api/guest_access/me", headers=auth(token))).status == 403
+    manager.set_enabled(guest_id, True)
+    assert (await client.get("/api/guest_access/me", headers=auth(token))).status == 200
 
-    # New link: old one dies, new one works once turned back on
-    result = await hass.config_entries.options.async_init(entry.entry_id)
-    result = await hass.config_entries.options.async_configure(result["flow_id"], {"next_step_id": "manage"})
-    result = await hass.config_entries.options.async_configure(result["flow_id"], {"guest": guest_id, "action": "toggle"})
-    await hass.async_block_till_done()
-    result = await hass.config_entries.options.async_init(entry.entry_id)
-    result = await hass.config_entries.options.async_configure(result["flow_id"], {"next_step_id": "manage"})
-    result = await hass.config_entries.options.async_configure(result["flow_id"], {"guest": guest_id, "action": "new_link"})
-    new_token = result["description_placeholders"]["link"].split("#", 1)[1]
-    await hass.config_entries.options.async_configure(result["flow_id"], {})
-    await hass.async_block_till_done()
+    new_token = manager.new_link(guest_id).split("#", 1)[1]
     assert (await client.get("/api/guest_access/me", headers=auth(token))).status == 401
     assert (await client.get("/api/guest_access/me", headers=auth(new_token))).status == 200
 
-    # Delete
-    result = await hass.config_entries.options.async_init(entry.entry_id)
-    result = await hass.config_entries.options.async_configure(result["flow_id"], {"next_step_id": "manage"})
-    await hass.config_entries.options.async_configure(result["flow_id"], {"guest": guest_id, "action": "delete"})
-    await hass.async_block_till_done()
+    manager.delete_guest(guest_id)
     assert (await client.get("/api/guest_access/me", headers=auth(new_token))).status == 401
     assert entry.options["guests"] == {}
 
@@ -216,23 +191,77 @@ async def test_edit_keeps_link_and_diagnostics_hide_secrets(hass, setup, hass_cl
 
     entry, calls = setup
     token = await add_guest(hass, entry, pin="1234")
+    manager = hass.data[DOMAIN]
     guest_id = next(iter(entry.options["guests"]))
-    result = await hass.config_entries.options.async_init(entry.entry_id)
-    result = await hass.config_entries.options.async_configure(result["flow_id"], {"next_step_id": "manage"})
-    result = await hass.config_entries.options.async_configure(
-        result["flow_id"], {"guest": guest_id, "action": "edit"}
+    res = manager.save_guest(
+        {"guest_id": guest_id, "name": "Brooke L", "entities": [BUZZER, OTHER], "remove_pin": True}
     )
-    assert result["step_id"] == "edit_guest"
-    result = await hass.config_entries.options.async_configure(
-        result["flow_id"], {"name": "Brooke L", "entities": [BUZZER, OTHER], "remove_pin": True}
-    )
-    assert result["type"] is FlowResultType.CREATE_ENTRY
-    await hass.async_block_till_done()
+    assert "link" not in res
     client = await hass_client_no_auth()
     body = await (await client.get("/api/guest_access/me", headers=auth(token))).json()
     assert body["name"] == "Brooke L" and body["pin_required"] is False and len(body["items"]) == 2
     await client.post("/api/guest_access/trigger", headers=auth(token), json={"item": 1})
-    diag = await async_get_config_entry_diagnostics(hass, hass.config_entries.async_get_entry(entry.entry_id))
+    diag = await async_get_config_entry_diagnostics(hass, entry)
     text = str(diag)
     assert "token_hash" not in text and "pin" not in text.replace("pin_required", "")
     assert diag["audit_log"][-1]["event"] == "triggered"
+
+
+async def ws(client, **msg):
+    await client.send_json({"id": ws.n, **msg})
+    ws.n += 1
+    return await client.receive_json()
+
+
+ws.n = 1
+
+
+async def test_websocket_admin_flow(hass, setup, hass_ws_client, hass_client_no_auth):
+    entry, calls = setup
+    client = await hass_ws_client(hass)
+    r = await ws(client, type="guest_access/save", name="Greyson", entities=[BUZZER], pin="9999", expires=None)
+    assert r["success"], r
+    link = r["result"]["link"]
+    gid = r["result"]["id"]
+    r = await ws(client, type="guest_access/list")
+    g = r["result"]["guests"][0]
+    assert g["name"] == "Greyson" and g["has_pin"] and g["entity_names"][BUZZER] == "Front Door Buzzer"
+    assert "token" not in str(r["result"]) and link.split("#")[1] not in str(r["result"])
+
+    http = await hass_client_no_auth()
+    token = link.split("#")[1]
+    resp = await http.post("/api/guest_access/trigger", headers=auth(token), json={"item": 0, "pin": "9999"})
+    assert resp.status == 200
+    r = await ws(client, type="guest_access/audit")
+    assert r["result"]["entries"][0]["event"] == "triggered"
+    r = await ws(client, type="guest_access/list")
+    assert r["result"]["guests"][0]["last_used"]
+
+    r = await ws(client, type="guest_access/set_enabled", guest_id=gid, enabled=False)
+    assert r["success"]
+    assert (await http.get("/api/guest_access/me", headers=auth(token))).status == 403
+    r = await ws(client, type="guest_access/new_link", guest_id=gid)
+    assert r["result"]["link"] != link
+    r = await ws(client, type="guest_access/settings", base_url="https://x.example.com/", rate_per_minute=2, cooldown_seconds=1)
+    assert r["success"]
+    r = await ws(client, type="guest_access/save", name="", entities=[BUZZER])
+    assert not r["success"]
+    r = await ws(client, type="guest_access/save", name="X", entities=["light.kitchen"])
+    assert not r["success"]
+    r = await ws(client, type="guest_access/delete", guest_id=gid)
+    assert r["success"]
+    r = await ws(client, type="guest_access/delete", guest_id=gid)
+    assert not r["success"]
+
+
+async def test_websocket_requires_admin(hass, setup, hass_ws_client, hass_read_only_access_token):
+    client = await hass_ws_client(hass, hass_read_only_access_token)
+    r = await ws(client, type="guest_access/list")
+    assert not r["success"] and r["error"]["code"] == "unauthorized"
+    r = await ws(client, type="guest_access/save", name="X", entities=[BUZZER])
+    assert not r["success"]
+
+
+async def test_panel_registered_admin_only(hass, setup):
+    panel = hass.data["frontend_panels"]["guest-access"]
+    assert panel.require_admin is True

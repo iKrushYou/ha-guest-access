@@ -28,17 +28,16 @@ Only press the buttons for the devices you picked for them:
 
 1. HACS → three dots → Custom repositories → add this repository as an Integration, then download **Guest Access**. Or copy `custom_components/guest_access` into your config folder.
 2. Restart Home Assistant.
-3. Settings → Devices & services → Add integration → **Guest Access**. Enter your public address (for example `https://home.example.com`).
+3. Settings → Devices & services → Add integration → **Guest Access**. Enter your public address (for example `https://home.example.com`). A **Guest Access** item then appears in the sidebar.
 
 ## Use
 
-Settings → Devices & services → Guest Access → **Configure**:
+Open **Guest Access** in the sidebar (admins only):
 
-- **Add a guest**: name, devices, optional expiry, optional PIN. The link is shown once; copy it and send it.
-- **Change or revoke a guest**: edit, make a new link, turn off/on, or delete.
-- **Settings**: public address, rate limit, cooldown.
-
-The full audit log is in the integration's **Download diagnostics**.
+- **Add a guest**: name, devices, optional expiry (with quick presets like "In 1 hour"), optional PIN. The link is shown once, with Copy and Share buttons.
+- Each guest card shows status, devices, expiry, and when they last used it, with **Edit**, **New link** (the old one stops working), **Turn off/on** and **Delete**.
+- **Activity** tab: every press, wrong PIN, rate-limit hit, bad link and change.
+- Gear icon: public address, rate limit, cooldown.
 
 ### Example: notify me when a guest buzzes
 
