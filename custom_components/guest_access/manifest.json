@@ -1,0 +1,15 @@
+{
+  "domain": "guest_access",
+  "name": "Guest Access",
+  "after_dependencies": ["logbook"],
+  "codeowners": ["@iKrushYou"],
+  "config_flow": true,
+  "dependencies": ["http"],
+  "documentation": "https://github.com/iKrushYou/ha-guest-access",
+  "integration_type": "service",
+  "iot_class": "calculated",
+  "issue_tracker": "https://github.com/iKrushYou/ha-guest-access/issues",
+  "requirements": [],
+  "single_config_entry": true,
+  "version": "0.1.0"
+}

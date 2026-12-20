@@ -1,0 +1,71 @@
+(function () {
+  "use strict";
+  var token = decodeURIComponent((location.hash || "").replace(/^#/, ""));
+  var $ = function (id) { return document.getElementById(id); };
+
+  function showError(text) {
+    $("sub").hidden = true;
+    $("error").hidden = false;
+    $("error").textContent = text;
+  }
+
+  function api(path, opts) {
+    opts = opts || {};
+    opts.headers = Object.assign({ Authorization: "Bearer " + token }, opts.headers || {});
+    opts.cache = "no-store";
+    return fetch(path, opts).then(function (r) {
+      return r.json().catch(function () { return {}; }).then(function (body) {
+        if (!r.ok) throw new Error(body.error || "Something went wrong.");
+        return body;
+      });
+    });
+  }
+
+  function render(info) {
+    $("title").textContent = "Hi " + info.name;
+    var sub = "Tap a button below.";
+    if (info.expires) sub += " This link works until " + new Date(info.expires).toLocaleString() + ".";
+    $("sub").textContent = sub;
+    $("pin").hidden = !info.pin_required;
+    var list = $("items");
+    list.textContent = "";
+    if (!info.items.length) { showError("Nothing has been shared with this link."); return; }
+    info.items.forEach(function (item) {
+      var card = document.createElement("div");
+      card.className = "item";
+      var h = document.createElement("h2");
+      h.textContent = item.name;
+      var btn = document.createElement("button");
+      btn.type = "button";
+      btn.textContent = item.available ? item.action : "Offline";
+      btn.disabled = !item.available;
+      var msg = document.createElement("div");
+      msg.className = "msg";
+      btn.addEventListener("click", function () {
+        btn.disabled = true;
+        msg.className = "msg";
+        msg.textContent = "Working…";
+        api("/api/guest_access/trigger", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ item: item.id, pin: info.pin_required ? $("pin").value : null })
+        }).then(function (res) {
+          msg.className = "msg ok";
+          msg.textContent = res.message || "Done.";
+        }).catch(function (e) {
+          msg.className = "msg err";
+          msg.textContent = e.message;
+        }).then(function () {
+          setTimeout(function () { btn.disabled = false; }, 3000);
+        });
+      });
+      card.appendChild(h);
+      card.appendChild(btn);
+      card.appendChild(msg);
+      list.appendChild(card);
+    });
+  }
+
+  if (!token) { showError("This link is incomplete. Ask for a new one."); return; }
+  api("/api/guest_access/me").then(render).catch(function (e) { showError(e.message); });
+})();

@@ -1,0 +1,95 @@
+{
+  "config": {
+    "abort": {
+      "single_instance_allowed": "Guest Access is already set up. Use Configure to manage guests."
+    },
+    "error": {
+      "invalid_url": "Enter the full public address, starting with https://"
+    },
+    "step": {
+      "user": {
+        "title": "Guest Access",
+        "description": "Guests get a link to a small page that can only use the devices you pick for them. They never get a Home Assistant login.",
+        "data": {
+          "base_url": "Public address of this Home Assistant",
+          "rate_per_minute": "Most button presses per guest per minute",
+          "cooldown_seconds": "Wait between presses of the same device"
+        }
+      }
+    }
+  },
+  "options": {
+    "error": {
+      "invalid_url": "Enter the full public address, starting with https://",
+      "name_required": "Enter a name.",
+      "entities_required": "Pick at least one device.",
+      "invalid_pin": "A PIN must be 4 to 8 digits.",
+      "invalid_expiry": "That date isn't valid.",
+      "expiry_in_past": "Pick a time in the future."
+    },
+    "step": {
+      "init": {
+        "title": "Guest Access",
+        "menu_options": {
+          "add_guest": "Add a guest",
+          "manage": "Change or revoke a guest",
+          "settings": "Settings"
+        }
+      },
+      "add_guest": {
+        "title": "Add a guest",
+        "description": "Pick only what this person should be able to use. Leave the expiry empty for a link that works until you turn it off.",
+        "data": {
+          "name": "Name",
+          "entities": "Devices they can use",
+          "expires": "Link expires",
+          "pin": "PIN (optional, 4 to 8 digits)"
+        },
+        "data_description": {
+          "entities": "Locks unlock, buttons press, scripts and scenes run, switches turn on, covers open.",
+          "pin": "Ask for a PIN on every press, so a forwarded link alone isn't enough."
+        }
+      },
+      "edit_guest": {
+        "title": "Change {name}",
+        "description": "The link stays the same. Leave PIN empty to keep the current one.",
+        "data": {
+          "name": "Name",
+          "entities": "Devices they can use",
+          "expires": "Link expires",
+          "pin": "New PIN (optional)",
+          "remove_pin": "Remove the PIN"
+        }
+      },
+      "show_link": {
+        "title": "Link for {name}",
+        "description": "Copy this link and send it to {name}. It's shown only this once; you can make a new one later, which stops the old one working.\n\n`{link}`\n\nPress Submit to save."
+      },
+      "manage": {
+        "title": "Change or revoke a guest",
+        "data": {
+          "guest": "Guest",
+          "action": "What to do"
+        }
+      },
+      "settings": {
+        "title": "Settings",
+        "data": {
+          "base_url": "Public address of this Home Assistant",
+          "rate_per_minute": "Most button presses per guest per minute",
+          "cooldown_seconds": "Wait between presses of the same device"
+        }
+      }
+    }
+  },
+  "selector": {
+    "manage_action": {
+      "options": {
+        "edit": "Change name, devices, expiry or PIN",
+        "new_link": "Make a new link (the old one stops working)",
+        "toggle": "Turn the link off, or back on",
+        "delete": "Delete the guest"
+      }
+    }
+  }
+}
