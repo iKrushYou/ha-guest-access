@@ -31,10 +31,8 @@
   }
 
   function render(info) {
-    $("title").textContent = "Hi " + info.name;
-    var sub = "Tap a button below.";
-    if (info.expires) sub += " This link works until " + new Date(info.expires).toLocaleString() + ".";
-    $("sub").textContent = sub;
+    if (info.expires) $("sub").textContent = "This link works until " + new Date(info.expires).toLocaleString() + ".";
+    else $("sub").hidden = true;
     $("pin").hidden = !info.pin_required;
     var list = $("items");
     list.textContent = "";
