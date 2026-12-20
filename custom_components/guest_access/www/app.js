@@ -35,32 +35,45 @@
       card.className = "item";
       var h = document.createElement("h2");
       h.textContent = item.name;
-      var btn = document.createElement("button");
-      btn.type = "button";
-      btn.textContent = item.available ? item.action : "Offline";
-      btn.disabled = !item.available;
+      if (item.state && item.state !== "unavailable") {
+        var st = document.createElement("span");
+        st.className = "state";
+        st.textContent = item.state;
+        h.appendChild(st);
+      }
+      var row = document.createElement("div");
+      row.className = "btns";
       var msg = document.createElement("div");
       msg.className = "msg";
-      btn.addEventListener("click", function () {
-        btn.disabled = true;
-        msg.className = "msg";
-        msg.textContent = "Working…";
-        api("/api/guest_access/trigger", {
-          method: "POST",
-          headers: { "Content-Type": "application/json" },
-          body: JSON.stringify({ item: item.id, pin: info.pin_required ? $("pin").value : null })
-        }).then(function (res) {
-          msg.className = "msg ok";
-          msg.textContent = res.message || "Done.";
-        }).catch(function (e) {
-          msg.className = "msg err";
-          msg.textContent = e.message;
-        }).then(function () {
-          setTimeout(function () { btn.disabled = false; }, 3000);
+      var buttons = [];
+      item.actions.forEach(function (action) {
+        var btn = document.createElement("button");
+        btn.type = "button";
+        btn.textContent = item.available ? action.label : "Offline";
+        btn.disabled = !item.available;
+        buttons.push(btn);
+        btn.addEventListener("click", function () {
+          buttons.forEach(function (b) { b.disabled = true; });
+          msg.className = "msg";
+          msg.textContent = "Working…";
+          api("/api/guest_access/trigger", {
+            method: "POST",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify({ item: item.id, action: action.id, pin: info.pin_required ? $("pin").value : null })
+          }).then(function (res) {
+            msg.className = "msg ok";
+            msg.textContent = res.message || "Done.";
+          }).catch(function (e) {
+            msg.className = "msg err";
+            msg.textContent = e.message;
+          }).then(function () {
+            setTimeout(function () { buttons.forEach(function (b) { b.disabled = !item.available; }); }, 3000);
+          });
         });
+        row.appendChild(btn);
       });
       card.appendChild(h);
-      card.appendChild(btn);
+      card.appendChild(row);
       card.appendChild(msg);
       list.appendChild(card);
     });

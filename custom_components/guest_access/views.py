@@ -137,7 +137,7 @@ class GuestTriggerView(HomeAssistantView):
                 raise GuestError(400, "Bad request.") from err
             if not isinstance(body, dict):
                 raise GuestError(400, "Bad request.")
-            name = await manager.async_trigger(guest, body.get("item"), body.get("pin"), ip)
+            name = await manager.async_trigger(guest, body.get("item"), body.get("action"), body.get("pin"), ip)
         except GuestError as err:
             return _json({"error": err.message}, err.status)
         return _json({"ok": True, "message": f"{name}: done."})

@@ -26,9 +26,11 @@ from .const import (
     DEFAULT_RATE_PER_MINUTE,
     DOMAIN,
     DOMAIN_ACTIONS,
+    default_actions,
     EVENT_TRIGGERED,
     FAIL_LIMIT_PER_IP,
     FAIL_WINDOW,
+    G_ACTIONS,
     G_CREATED,
     G_ENABLED,
     G_ENTITIES,
@@ -84,6 +86,15 @@ class Guest:
     @property
     def entities(self) -> list[str]:
         return list(self.data.get(G_ENTITIES, []))
+
+    def actions_for(self, entity_id: str) -> list[tuple[str, str, str]]:
+        """The (id, service, label) actions this guest has on one entity."""
+        domain = entity_id.split(".", 1)[0]
+        table = DOMAIN_ACTIONS.get(domain, [])
+        if not table:
+            return []
+        chosen = self.data.get(G_ACTIONS, {}).get(entity_id) or default_actions(domain)
+        return [a for a in table if a[0] in chosen]
 
 
 class SlidingCounter:
@@ -163,6 +174,9 @@ class GuestAccessManager:
                     "id": gid,
                     "name": g[G_NAME],
                     "entities": list(g.get(G_ENTITIES, [])),
+                    "actions": {
+                        e: [a[0] for a in Guest(gid, g).actions_for(e)] for e in g.get(G_ENTITIES, [])
+                    },
                     "entity_names": names,
                     "expires": expires,
                     "enabled": g.get(G_ENABLED, True),
@@ -175,6 +189,10 @@ class GuestAccessManager:
         guests.sort(key=lambda x: x["name"].lower())
         return {
             "guests": guests,
+            "catalog": {
+                d: {"actions": [{"id": a[0], "label": a[2]} for a in acts], "default": default_actions(d)}
+                for d, acts in DOMAIN_ACTIONS.items()
+            },
             "settings": {
                 CONF_BASE_URL: self.options.get(CONF_BASE_URL, ""),
                 CONF_RATE_PER_MINUTE: self.rate_per_minute,
@@ -199,7 +217,7 @@ class GuestAccessManager:
             or len(entities) > 20
             or any(not isinstance(e, str) or e.split(".", 1)[0] not in DOMAIN_ACTIONS for e in entities)
         ):
-            raise GuestError(400, "Pick at least one device (locks, buttons, scripts, scenes, switches or covers).")
+            raise GuestError(400, "Pick at least one device that can be controlled.")
         expires = None
         if data.get("expires"):
             parsed = dt_util.parse_datetime(str(data["expires"]))
@@ -226,6 +244,19 @@ class GuestAccessManager:
             result["link"] = self.link_for(token)
         guest[G_NAME] = name
         guest[G_ENTITIES] = list(dict.fromkeys(entities))
+        chosen: dict[str, list[str]] = {}
+        requested = data.get("actions") or {}
+        if not isinstance(requested, dict):
+            raise GuestError(400, "Bad request.")
+        for entity_id in guest[G_ENTITIES]:
+            valid = {a[0] for a in DOMAIN_ACTIONS[entity_id.split(".", 1)[0]]}
+            picked = requested.get(entity_id)
+            if picked is None:
+                picked = guest.get(G_ACTIONS, {}).get(entity_id) or default_actions(entity_id.split(".", 1)[0])
+            if not isinstance(picked, list) or not picked or any(p not in valid for p in picked):
+                raise GuestError(400, f"Pick at least one action for {entity_id}.")
+            chosen[entity_id] = list(dict.fromkeys(picked))
+        guest[G_ACTIONS] = chosen
         guest[G_EXPIRES] = expires
         if pin:
             guest[G_PIN_HASH], guest[G_PIN_SALT] = hash_pin(pin)
@@ -334,8 +365,8 @@ class GuestAccessManager:
     def describe(self, guest: Guest) -> dict[str, Any]:
         items = []
         for idx, entity_id in enumerate(guest.entities):
-            domain = entity_id.split(".", 1)[0]
-            if domain not in DOMAIN_ACTIONS:
+            actions = guest.actions_for(entity_id)
+            if not actions:
                 continue
             state = self.hass.states.get(entity_id)
             name = (state and state.attributes.get("friendly_name")) or entity_id
@@ -343,7 +374,8 @@ class GuestAccessManager:
                 {
                     "id": idx,
                     "name": name,
-                    "action": DOMAIN_ACTIONS[domain][1],
+                    "state": state.state if state else None,
+                    "actions": [{"id": a[0], "label": a[2]} for a in actions],
                     "available": state is not None and state.state != "unavailable",
                 }
             )
@@ -357,15 +389,19 @@ class GuestAccessManager:
     # ----- acting -----------------------------------------------------------
 
     async def async_trigger(
-        self, guest: Guest, item: Any, pin: str | None, ip: str
+        self, guest: Guest, item: Any, action: Any, pin: str | None, ip: str
     ) -> str:
         """Run the allowed action for one of the guest's items."""
         if not isinstance(item, int) or not 0 <= item < len(guest.entities):
             raise GuestError(400, "Unknown item.")
         entity_id = guest.entities[item]
         domain = entity_id.split(".", 1)[0]
-        if domain not in DOMAIN_ACTIONS:
-            raise GuestError(400, "Unknown item.")
+        allowed = guest.actions_for(entity_id)
+        if action is None and len(allowed) == 1:
+            action = allowed[0][0]
+        match = next((a for a in allowed if a[0] == action), None) if isinstance(action, str) else None
+        if match is None:
+            raise GuestError(400, "Unknown action.")
 
         if guest.data.get(G_PIN_HASH):
             if self.pin_failures.count(guest.guest_id) >= PIN_FAIL_LIMIT:
@@ -394,7 +430,7 @@ class GuestAccessManager:
 
         self.guest_actions.add(guest.guest_id, now)
         self._last_entity_trigger[entity_id] = now
-        service = DOMAIN_ACTIONS[domain][0]
+        service = match[1]
         context = Context()
         try:
             await self.hass.services.async_call(

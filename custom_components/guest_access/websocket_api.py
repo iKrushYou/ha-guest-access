@@ -46,6 +46,7 @@ def async_register_commands(hass: HomeAssistant) -> None:
                 vol.Optional("guest_id"): str,
                 vol.Required("name"): str,
                 vol.Required("entities"): [str],
+                vol.Optional("actions"): {str: [str]},
                 vol.Optional("expires"): vol.Any(str, None),
                 vol.Optional("pin"): vol.Any(str, None),
                 vol.Optional("remove_pin"): bool,

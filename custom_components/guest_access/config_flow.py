@@ -18,12 +18,8 @@ from .const import (
     DEFAULT_COOLDOWN,
     DEFAULT_RATE_PER_MINUTE,
     DOMAIN,
-    DOMAIN_ACTIONS,
 )
 
-ENTITY_SELECTOR = selector.EntitySelector(
-    selector.EntitySelectorConfig(domain=list(DOMAIN_ACTIONS), multiple=True)
-)
 PIN_SELECTOR = selector.TextSelector(
     selector.TextSelectorConfig(type=selector.TextSelectorType.PASSWORD)
 )

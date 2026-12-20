@@ -4,20 +4,23 @@ Share a few chosen devices, like a door buzzer, with people who don't live with 
 
 ## What a guest can do
 
-Only press the buttons for the devices you picked for them:
+Only the actions you tick for each device you give them. Any controllable device can be shared:
 
-| Device type | What the button does |
+| Device type | Actions you can give (pre-ticked in bold) |
 | --- | --- |
-| lock | `lock.unlock` |
-| button, input_button | press |
-| script, scene | run / activate |
-| switch | `turn_on` |
-| cover | `open_cover` |
+| lock | **Unlock**, Lock, Open latch |
+| cover, valve | **Open**, **Close**, Stop (covers) |
+| light, switch, fan, input_boolean, siren, humidifier, remote, climate, water_heater | **Turn on**, **Turn off**, Toggle |
+| media_player | **Turn on**, **Turn off**, Toggle, Play/Pause, Next track |
+| button, input_button, script, scene, automation | Press / Run / Activate |
+| vacuum, lawn_mower | **Start**, **Return to dock**, Stop |
+
+Read-only types (sensors and so on) and alarm panels can't be shared.
 
 ## Safety
 
 - **Per-guest links.** Each link holds a random 192-bit secret. Only its SHA-256 hash is stored. The secret sits after the `#` in the URL, so browsers never send it in the page request and it doesn't show up in proxy or Cloudflare logs. The page sends it to the API in an `Authorization` header.
-- **No Home Assistant access.** The guest endpoints (`/guest_access`, `/api/guest_access/me`, `/api/guest_access/trigger`) check the link themselves and can only call the one fixed action for each of that guest's devices. The link does not work with any other Home Assistant API.
+- **No Home Assistant access.** The guest endpoints (`/guest_access`, `/api/guest_access/me`, `/api/guest_access/trigger`) check the link themselves and can only call the actions you ticked for that guest's devices. The link does not work with any other Home Assistant API.
 - **Revoke any time:** turn a link off, make a new link (the old one stops working), delete the guest, or set an expiry date.
 - **Optional PIN** per guest (4 to 8 digits, salted PBKDF2), so a forwarded link alone isn't enough. 5 wrong PINs lock that guest for 10 minutes.
 - **Rate limits:** a per-guest presses-per-minute limit and a cooldown per device. An address that sends 10 bad links in 10 minutes is blocked for the rest of that window. Behind Cloudflare the address comes from `CF-Connecting-IP`.

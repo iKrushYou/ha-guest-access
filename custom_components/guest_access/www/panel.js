@@ -1,13 +1,4 @@
 /* Guest Access: sidebar page for Home Assistant admins. Plain web component, no build step. */
-const ELIGIBLE = {
-  lock: "Unlock",
-  button: "Press",
-  input_button: "Press",
-  script: "Run",
-  scene: "Activate",
-  switch: "Turn on",
-  cover: "Open",
-};
 const EVENT_TEXT = {
   triggered: "Used",
   wrong_pin: "Wrong PIN",
@@ -75,6 +66,9 @@ table { width:100%; border-collapse:collapse; }
 th, td { text-align:left; padding:10px 8px; border-bottom:1px solid var(--divider-color); font-size:14px; vertical-align:top; }
 th { color:var(--secondary-text-color); font-weight:500; }
 td.t { white-space:nowrap; color:var(--secondary-text-color); }
+.acts { display:flex; flex-wrap:wrap; gap:6px 14px; padding:0 12px 10px 42px; border-bottom:1px solid var(--divider-color); }
+.acts label { display:flex; align-items:center; gap:6px; padding:0; border:0; font-size:13px; color:var(--secondary-text-color); }
+.acts label:hover { background:none; }
 .sw { display:flex; align-items:center; gap:10px; margin-top:16px; }
 @media (max-width:600px) { .hide-narrow { display:none; } }
 `;
@@ -252,7 +246,7 @@ class GuestAccessPanel extends HTMLElement {
       h(
         "div",
         {},
-        g.entities.map((e) => h("span", { class: "chip" }, g.entity_names[e] || e)),
+        g.entities.map((e) => h("span", { class: "chip" }, `${g.entity_names[e] || e}: ${(g.actions[e] || []).map((a) => (this._data.catalog[e.split(".", 1)[0]].actions.find((x) => x.id === a) || {}).label || a).join(", ")}`)),
         g.expires && !g.expired ? h("span", { class: "chip" }, icon("mdi:clock-outline"), `Until ${fmt(g.expires)}`) : null,
         g.expired ? h("span", { class: "chip bad" }, `Expired ${fmt(g.expires)}`) : null,
         !g.expires ? h("span", { class: "chip" }, "No expiry") : null,
@@ -311,6 +305,7 @@ class GuestAccessPanel extends HTMLElement {
     const state = {
       name: g ? g.name : "",
       entities: new Set(g ? g.entities : []),
+      actions: g ? JSON.parse(JSON.stringify(g.actions)) : {},
       expires: g ? toLocalInput(g.expires) : "",
       pin: "",
       removePin: false,
@@ -318,14 +313,21 @@ class GuestAccessPanel extends HTMLElement {
       error: "",
       busy: false,
     };
+    const catalog = this._data.catalog;
+    const domainOf = (id) => id.split(".", 1)[0];
     const eligible = () =>
       Object.values(this._hass.states)
-        .filter((s) => ELIGIBLE[s.entity_id.split(".", 1)[0]])
+        .filter((s) => catalog[domainOf(s.entity_id)])
         .map((s) => ({ id: s.entity_id, name: s.attributes.friendly_name || s.entity_id }))
         .sort((a, b) => a.name.localeCompare(b.name));
     const all = eligible();
     // Keep entities that exist on the guest but aren't in the list anymore.
     for (const e of state.entities) if (!all.find((x) => x.id === e)) all.push({ id: e, name: e });
+    const actionsFor = (id) => {
+      const cat = catalog[domainOf(id)];
+      if (!state.actions[id]) state.actions[id] = [...cat.default];
+      return cat;
+    };
 
     this._dialog = () => {
       let errBox, pickBox;
@@ -335,14 +337,23 @@ class GuestAccessPanel extends HTMLElement {
         const rows = all.filter((x) => !f || x.name.toLowerCase().includes(f) || x.id.includes(f));
         if (!rows.length) pickBox.append(h("div", { class: "muted", style: "padding:12px" }, "No matching devices."));
         for (const x of rows) {
+          const on = state.entities.has(x.id);
+          const cat = catalog[domainOf(x.id)];
           pickBox.append(
             h(
               "label",
               {},
-              h("input", { type: "checkbox", checked: state.entities.has(x.id), onchange: (ev) => (ev.target.checked ? state.entities.add(x.id) : state.entities.delete(x.id)) }),
-              h("div", {}, x.name, h("small", {}, `${x.id} · ${ELIGIBLE[x.id.split(".", 1)[0]]}`)),
+              h("input", { type: "checkbox", checked: on, onchange: (ev) => { if (ev.target.checked) { state.entities.add(x.id); actionsFor(x.id); } else state.entities.delete(x.id); renderPick(); } }),
+              h("div", {}, x.name, h("small", {}, x.id)),
             ),
           );
+          if (on && cat.actions.length > 1) {
+            actionsFor(x.id);
+            pickBox.append(
+              h("div", { class: "acts" }, h("span", { class: "muted" }, "Can:"), cat.actions.map((a) =>
+                h("label", {}, h("input", { type: "checkbox", checked: state.actions[x.id].includes(a.id), onchange: (ev) => { const l = state.actions[x.id]; if (ev.target.checked) { if (!l.includes(a.id)) l.push(a.id); } else state.actions[x.id] = l.filter((v) => v !== a.id); } }), a.label))),
+            );
+          }
         }
       };
       pickBox = h("div", { class: "pick" });
@@ -358,7 +369,7 @@ class GuestAccessPanel extends HTMLElement {
         h("label", { class: "f" }, "Devices they can use"),
         h("input", { type: "search", placeholder: "Search devices", oninput: (e) => { state.filter = e.target.value; renderPick(); } }),
         pickBox,
-        h("div", { class: "help" }, "Only locks, buttons, scripts, scenes, switches and covers can be shared. Locks unlock, buttons press, and so on."),
+        h("div", { class: "help" }, "Any device that can be controlled: locks, lights, switches, fans, covers, scenes, scripts, buttons and more. For each one, tick what the guest may do."),
         h("label", { class: "f" }, "Link expires (optional)"),
         expiry,
         h("div", { class: "presets" }, preset("In 1 hour", 1), preset("Tonight (12 h)", 12), preset("In 1 day", 24), preset("In 1 week", 168), h("button", { type: "button", onclick: () => { state.expires = ""; expiry.value = ""; } }, "No expiry")),
@@ -380,9 +391,10 @@ class GuestAccessPanel extends HTMLElement {
               const btn = ev.target;
               if (!state.name.trim()) return (errBox.textContent = "Enter a name.");
               if (!state.entities.size) return (errBox.textContent = "Pick at least one device.");
+              for (const e of state.entities) if (!(state.actions[e] || []).length) return (errBox.textContent = `Tick at least one action for ${(all.find((x) => x.id === e) || {}).name || e}.`);
               btn.disabled = true;
               try {
-                const msg = { type: "guest_access/save", name: state.name.trim(), entities: [...state.entities], expires: state.expires ? new Date(state.expires).toISOString() : null };
+                const msg = { type: "guest_access/save", name: state.name.trim(), entities: [...state.entities], actions: Object.fromEntries([...state.entities].map((e) => [e, state.actions[e]])), expires: state.expires ? new Date(state.expires).toISOString() : null };
                 if (state.pin) msg.pin = state.pin;
                 if (!isNew) { msg.guest_id = g.id; if (state.removePin) msg.remove_pin = true; }
                 const res = await this._call(msg);

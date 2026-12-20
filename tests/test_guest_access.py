@@ -76,7 +76,15 @@ async def test_guest_can_buzz_only_their_entity(hass, setup, hass_client_no_auth
     assert resp.status == 200
     body = await resp.json()
     assert body["name"] == "Brooke"
-    assert body["items"] == [{"id": 0, "name": "Front Door Buzzer", "action": "Unlock", "available": True}]
+    assert body["items"] == [
+        {
+            "id": 0,
+            "name": "Front Door Buzzer",
+            "state": "locked",
+            "actions": [{"id": "unlock", "label": "Unlock"}],
+            "available": True,
+        }
+    ]
     assert "lock.back_door" not in str(body)
 
     resp = await client.post("/api/guest_access/trigger", headers=auth(token), json={"item": 0})
@@ -246,7 +254,7 @@ async def test_websocket_admin_flow(hass, setup, hass_ws_client, hass_client_no_
     assert r["success"]
     r = await ws(client, type="guest_access/save", name="", entities=[BUZZER])
     assert not r["success"]
-    r = await ws(client, type="guest_access/save", name="X", entities=["light.kitchen"])
+    r = await ws(client, type="guest_access/save", name="X", entities=["sensor.kitchen"])
     assert not r["success"]
     r = await ws(client, type="guest_access/delete", guest_id=gid)
     assert r["success"]
@@ -265,3 +273,56 @@ async def test_websocket_requires_admin(hass, setup, hass_ws_client, hass_read_o
 async def test_panel_registered_admin_only(hass, setup):
     panel = hass.data["frontend_panels"]["guest-access"]
     assert panel.require_admin is True
+
+
+async def test_any_controllable_device_with_chosen_actions(hass, setup, hass_client_no_auth):
+    entry, calls = setup
+    hass.states.async_set("light.porch", "off", {"friendly_name": "Porch Light"})
+    light_calls = []
+
+    async def handler(call: ServiceCall) -> None:
+        light_calls.append((call.service, call.data))
+
+    for svc in ("turn_on", "turn_off", "toggle"):
+        hass.services.async_register("light", svc, handler)
+    manager = hass.data[DOMAIN]
+    res = manager.save_guest(
+        {"name": "Cleaner", "entities": [BUZZER, "light.porch"], "actions": {"light.porch": ["turn_on", "toggle"]}}
+    )
+    token = res["link"].split("#", 1)[1]
+    client = await hass_client_no_auth()
+    body = await (await client.get("/api/guest_access/me", headers=auth(token))).json()
+    light = body["items"][1]
+    assert [a["id"] for a in light["actions"]] == ["turn_on", "toggle"] and light["state"] == "off"
+
+    resp = await client.post(
+        "/api/guest_access/trigger", headers=auth(token), json={"item": 1, "action": "turn_on"}
+    )
+    assert resp.status == 200
+    assert light_calls == [("turn_on", {"entity_id": "light.porch"})]
+    # An action the guest wasn't given is refused, as is a missing action when several exist.
+    for action in ("turn_off", "bogus", None, 5):
+        resp = await client.post(
+            "/api/guest_access/trigger", headers=auth(token), json={"item": 1, "action": action}
+        )
+        assert resp.status == 400
+    assert len(light_calls) == 1
+    # Locks only unlock unless the admin also ticks lock.
+    resp = await client.post("/api/guest_access/trigger", headers=auth(token), json={"item": 0, "action": "lock"})
+    assert resp.status == 400
+
+    for bad in ({"light.porch": []}, {"light.porch": ["explode"]}):
+        try:
+            manager.save_guest({"name": "X", "entities": ["light.porch"], "actions": bad})
+        except Exception as err:  # noqa: BLE001
+            assert getattr(err, "status", None) == 400
+        else:
+            raise AssertionError("accepted bad actions")
+    # Read-only device types can't be shared.
+    for entity in ("sensor.temp", "alarm_control_panel.home"):
+        try:
+            manager.save_guest({"name": "X", "entities": [entity]})
+        except Exception as err:  # noqa: BLE001
+            assert getattr(err, "status", None) == 400
+        else:
+            raise AssertionError("accepted unsupported entity")

@@ -29,16 +29,49 @@ API_TRIGGER_PATH = "/api/guest_access/trigger"
 
 EVENT_TRIGGERED = "guest_access_triggered"
 
-# What a guest's button does for each supported domain: (service, button label)
-DOMAIN_ACTIONS: dict[str, tuple[str, str]] = {
-    "lock": ("unlock", "Unlock"),
-    "button": ("press", "Press"),
-    "input_button": ("press", "Press"),
-    "script": ("turn_on", "Run"),
-    "scene": ("turn_on", "Activate"),
-    "switch": ("turn_on", "Turn on"),
-    "cover": ("open_cover", "Open"),
+# Actions a guest can be given, per device type: (action id, service, button label).
+# The service is always called in the device's own domain, on that one entity only.
+_ONOFF = [("turn_on", "turn_on", "Turn on"), ("turn_off", "turn_off", "Turn off"), ("toggle", "toggle", "Toggle")]
+DOMAIN_ACTIONS: dict[str, list[tuple[str, str, str]]] = {
+    "lock": [("unlock", "unlock", "Unlock"), ("lock", "lock", "Lock"), ("open", "open", "Open latch")],
+    "cover": [("open", "open_cover", "Open"), ("close", "close_cover", "Close"), ("stop", "stop_cover", "Stop")],
+    "valve": [("open", "open_valve", "Open"), ("close", "close_valve", "Close")],
+    "button": [("press", "press", "Press")],
+    "input_button": [("press", "press", "Press")],
+    "script": [("run", "turn_on", "Run")],
+    "scene": [("activate", "turn_on", "Activate")],
+    "automation": [("trigger", "trigger", "Run")],
+    "light": _ONOFF,
+    "switch": _ONOFF,
+    "fan": _ONOFF,
+    "input_boolean": _ONOFF,
+    "siren": _ONOFF,
+    "humidifier": _ONOFF,
+    "remote": _ONOFF,
+    "climate": _ONOFF,
+    "water_heater": _ONOFF,
+    "media_player": _ONOFF
+    + [("play_pause", "media_play_pause", "Play/Pause"), ("next", "media_next_track", "Next track")],
+    "vacuum": [("start", "start", "Start"), ("return", "return_to_base", "Return to dock"), ("stop", "stop", "Stop")],
+    "lawn_mower": [("start", "start_mowing", "Start"), ("dock", "dock", "Dock")],
 }
+# Pre-ticked actions when a device is added (everything else is opt-in).
+DEFAULT_ACTIONS: dict[str, list[str]] = {
+    "lock": ["unlock"],
+    "cover": ["open", "close"],
+    "valve": ["open", "close"],
+    "vacuum": ["start", "return"],
+    "lawn_mower": ["start", "dock"],
+}
+for _d, _acts in DOMAIN_ACTIONS.items():
+    if _acts is _ONOFF or (_d == "media_player"):
+        DEFAULT_ACTIONS.setdefault(_d, ["turn_on", "turn_off"])
+G_ACTIONS = "actions"
+
+
+def default_actions(domain: str) -> list[str]:
+    return DEFAULT_ACTIONS.get(domain) or [a[0] for a in DOMAIN_ACTIONS[domain]]
+
 
 # Abuse protection
 FAIL_WINDOW = 600  # seconds
