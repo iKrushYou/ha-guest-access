@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import asyncio
 import copy
 from collections import defaultdict, deque
 from dataclasses import dataclass
@@ -29,6 +30,9 @@ from .const import (
     default_actions,
     EVENT_TRIGGERED,
     FAIL_LIMIT_PER_IP,
+    GENERAL_RATE_PER_MINUTE,
+    SENSITIVE_DOMAINS,
+    SERVICE_WAIT,
     FAIL_WINDOW,
     G_ACTIONS,
     G_CREATED,
@@ -407,36 +411,53 @@ class GuestAccessManager:
             if self.pin_failures.count(guest.guest_id) >= PIN_FAIL_LIMIT:
                 raise GuestError(429, "Too many wrong PINs. Try again in a few minutes.")
             expected = guest.data[G_PIN_HASH]
-            got, _ = hash_pin(str(pin or ""), guest.data[G_PIN_SALT])
+            # PBKDF2 is deliberately slow: keep it off the event loop.
+            got, _ = await self.hass.async_add_executor_job(hash_pin, str(pin or ""), guest.data[G_PIN_SALT])
             if not hmac.compare_digest(expected, got):
                 self.pin_failures.add(guest.guest_id)
                 self._record(event="wrong_pin", guest=guest.name, entity_id=entity_id, ip=ip)
                 raise GuestError(403, "Wrong PIN.")
             self.pin_failures.clear(guest.guest_id)
 
-        if self.guest_actions.count(guest.guest_id) >= self.rate_per_minute:
+        sensitive = domain in SENSITIVE_DOMAINS
+        rate_key = f"{guest.guest_id}:sensitive" if sensitive else guest.guest_id
+        limit = self.rate_per_minute if sensitive else GENERAL_RATE_PER_MINUTE
+        if self.guest_actions.count(rate_key) >= limit:
             self._record(event="rate_limited", guest=guest.name, entity_id=entity_id, ip=ip)
             raise GuestError(429, "Slow down a little and try again in a minute.")
 
         now = time.monotonic()
-        last = self._last_entity_trigger.get(entity_id)
-        if last is not None and now - last < self.cooldown:
-            wait = int(self.cooldown - (now - last)) + 1
-            raise GuestError(429, f"Just done. Try again in {wait} s.")
+        if sensitive:
+            last = self._last_entity_trigger.get(entity_id)
+            if last is not None and now - last < self.cooldown:
+                wait = int(self.cooldown - (now - last)) + 1
+                raise GuestError(429, f"Just done. Try again in {wait} s.")
 
         state = self.hass.states.get(entity_id)
         if state is None or state.state == "unavailable":
             raise GuestError(503, "That device is offline right now.")
 
-        self.guest_actions.add(guest.guest_id, now)
-        self._last_entity_trigger[entity_id] = now
+        self.guest_actions.add(rate_key, now)
+        if sensitive:
+            self._last_entity_trigger[entity_id] = now
         service = match[1]
         context = Context()
-        try:
-            await self.hass.services.async_call(
-                domain, service, {"entity_id": entity_id}, blocking=True, context=context
-            )
-        except Exception as err:  # noqa: BLE001 - report any failure to the guest
+        name = state.attributes.get("friendly_name") or entity_id
+        # Wait briefly for the device to confirm, but don't hold the guest's page
+        # hostage to a slow device: answer "sent" and keep the call running.
+        task = self.hass.async_create_task(
+            self.hass.services.async_call(domain, service, {"entity_id": entity_id}, blocking=True, context=context)
+        )
+        done, _ = await asyncio.wait({task}, timeout=SERVICE_WAIT)
+        if not done:
+
+            @callback
+            def _finished(t: asyncio.Task) -> None:
+                if not t.cancelled() and t.exception() is not None:
+                    self._record(event="error", guest=guest.name, entity_id=entity_id, ip=ip, error=str(t.exception()))
+
+            task.add_done_callback(_finished)
+        elif (err := task.exception()) is not None:
             self._record(event="error", guest=guest.name, entity_id=entity_id, ip=ip, error=str(err))
             raise GuestError(502, "It didn't work. Try again.") from err
 
@@ -446,4 +467,4 @@ class GuestAccessManager:
             {"guest": guest.name, "entity_id": entity_id, "service": f"{domain}.{service}"},
             context=context,
         )
-        return state.attributes.get("friendly_name") or entity_id
+        return name if done else f"{name}: sent"

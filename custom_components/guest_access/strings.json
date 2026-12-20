@@ -12,8 +12,8 @@
         "description": "Guests get a link to a small page that can only use the devices you pick for them. They never get a Home Assistant login.",
         "data": {
           "base_url": "Public address of this Home Assistant",
-          "rate_per_minute": "Most button presses per guest per minute",
-          "cooldown_seconds": "Wait between presses of the same device"
+          "rate_per_minute": "Most lock/door presses per guest per minute",
+          "cooldown_seconds": "Wait between presses of the same lock or door"
         }
       }
     }
@@ -76,8 +76,8 @@
         "title": "Settings",
         "data": {
           "base_url": "Public address of this Home Assistant",
-          "rate_per_minute": "Most button presses per guest per minute",
-          "cooldown_seconds": "Wait between presses of the same device"
+          "rate_per_minute": "Most lock/door presses per guest per minute",
+          "cooldown_seconds": "Wait between presses of the same lock or door"
         }
       }
     }

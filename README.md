@@ -23,7 +23,7 @@ Read-only types (sensors and so on) and alarm panels can't be shared.
 - **No Home Assistant access.** The guest endpoints (`/guest_access`, `/api/guest_access/me`, `/api/guest_access/trigger`) check the link themselves and can only call the actions you ticked for that guest's devices. The link does not work with any other Home Assistant API.
 - **Revoke any time:** turn a link off, make a new link (the old one stops working), delete the guest, or set an expiry date.
 - **Optional PIN** per guest (4 to 8 digits, salted PBKDF2), so a forwarded link alone isn't enough. 5 wrong PINs lock that guest for 10 minutes.
-- **Rate limits:** a per-guest presses-per-minute limit and a cooldown per device. An address that sends 10 bad links in 10 minutes is blocked for the rest of that window. Behind Cloudflare the address comes from `CF-Connecting-IP`.
+- **Rate limits:** locks, covers and valves get a strict per-guest presses-per-minute limit and a cooldown per device; other devices allow 30 presses a minute. An address that sends 10 bad links in 10 minutes is blocked for the rest of that window. Behind Cloudflare the address comes from `CF-Connecting-IP`.
 - **Audit log:** every press, wrong PIN, rate-limit hit and bad link is saved (last 500). Successful presses also show in the Logbook ("used by guest Brooke") and fire a `guest_access_triggered` event you can use in automations, e.g. to get a phone notification.
 - The page sends `Content-Security-Policy`, `no-store`, `no-referrer`, `noindex` and `X-Frame-Options: DENY`.
 

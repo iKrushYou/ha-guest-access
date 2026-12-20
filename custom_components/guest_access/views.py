@@ -140,7 +140,7 @@ class GuestTriggerView(HomeAssistantView):
             name = await manager.async_trigger(guest, body.get("item"), body.get("action"), body.get("pin"), ip)
         except GuestError as err:
             return _json({"error": err.message}, err.status)
-        return _json({"ok": True, "message": f"{name}: done."})
+        return _json({"ok": True, "message": name if name.endswith(": sent") else f"{name}: done."})
 
 
 def async_register_views(hass: HomeAssistant) -> None:

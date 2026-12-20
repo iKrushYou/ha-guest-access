@@ -27,7 +27,7 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
     manager = GuestAccessManager(hass, entry)
     await manager.async_load()
     hass.data[DOMAIN] = manager
-    await async_register_panel(hass, "0.3.0")
+    await async_register_panel(hass, "0.3.1")
     return True
 
 

@@ -465,10 +465,11 @@ class GuestAccessPanel extends HTMLElement {
         h("label", { class: "f" }, "Public address of this Home Assistant"),
         h("input", { type: "url", value: s.base_url, placeholder: "https://home.example.com", oninput: (e) => (s.base_url = e.target.value) }),
         h("div", { class: "help" }, "Guest links start with this. It must be reachable from outside your home."),
-        h("label", { class: "f" }, "Most presses per guest per minute"),
+        h("label", { class: "f" }, "Most lock/door presses per guest per minute"),
         h("input", { type: "number", min: "1", max: "30", value: s.rate_per_minute, oninput: (e) => (s.rate_per_minute = e.target.value) }),
-        h("label", { class: "f" }, "Wait between presses of the same device (seconds)"),
+        h("label", { class: "f" }, "Wait between presses of the same lock or door (seconds)"),
         h("input", { type: "number", min: "0", max: "600", value: s.cooldown_seconds, oninput: (e) => (s.cooldown_seconds = e.target.value) }),
+        h("div", { class: "help" }, "These two limits apply to locks, covers and valves. Lights, switches and other devices allow up to 30 presses a minute with no wait."),
         err,
       );
       return this._modal("Settings", body, (close) =>

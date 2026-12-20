@@ -21,6 +21,15 @@
     });
   }
 
+  var stateEls = {};
+  function refreshStates() {
+    api("/api/guest_access/me").then(function (info) {
+      info.items.forEach(function (it) {
+        if (stateEls[it.id]) stateEls[it.id].textContent = it.state && it.state !== "unavailable" ? it.state : "";
+      });
+    }).catch(function () {});
+  }
+
   function render(info) {
     $("title").textContent = "Hi " + info.name;
     var sub = "Tap a button below.";
@@ -35,12 +44,11 @@
       card.className = "item";
       var h = document.createElement("h2");
       h.textContent = item.name;
-      if (item.state && item.state !== "unavailable") {
-        var st = document.createElement("span");
-        st.className = "state";
-        st.textContent = item.state;
-        h.appendChild(st);
-      }
+      var st = document.createElement("span");
+      st.className = "state";
+      st.textContent = item.state && item.state !== "unavailable" ? item.state : "";
+      stateEls[item.id] = st;
+      h.appendChild(st);
       var row = document.createElement("div");
       row.className = "btns";
       var msg = document.createElement("div");
@@ -63,11 +71,13 @@
           }).then(function (res) {
             msg.className = "msg ok";
             msg.textContent = res.message || "Done.";
+            setTimeout(refreshStates, 600);
+            setTimeout(refreshStates, 2500);
           }).catch(function (e) {
             msg.className = "msg err";
             msg.textContent = e.message;
           }).then(function () {
-            setTimeout(function () { buttons.forEach(function (b) { b.disabled = !item.available; }); }, 3000);
+            buttons.forEach(function (b) { b.disabled = !item.available; });
           });
         });
         row.appendChild(btn);

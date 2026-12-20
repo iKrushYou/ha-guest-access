@@ -326,3 +326,39 @@ async def test_any_controllable_device_with_chosen_actions(hass, setup, hass_cli
             assert getattr(err, "status", None) == 400
         else:
             raise AssertionError("accepted unsupported entity")
+
+
+async def test_lights_are_fast_no_cooldown_and_slow_devices_dont_block(hass, setup, hass_client_no_auth, monkeypatch):
+    import asyncio
+
+    from custom_components.guest_access import manager as mgr_mod
+
+    monkeypatch.setattr(mgr_mod, "SERVICE_WAIT", 0.05)
+    entry, calls = setup
+    hass.states.async_set("light.porch", "off", {"friendly_name": "Porch Light"})
+    hass.states.async_set("light.slow", "off", {"friendly_name": "Slow Light"})
+    seen = []
+    release = asyncio.Event()
+
+    async def handler(call: ServiceCall) -> None:
+        if call.data["entity_id"] == "light.slow":
+            await release.wait()
+        seen.append(call.data["entity_id"])
+
+    hass.services.async_register("light", "toggle", handler)
+    res = hass.data[DOMAIN].save_guest(
+        {"name": "Fast", "entities": ["light.porch", "light.slow"], "actions": {"light.porch": ["toggle"], "light.slow": ["toggle"]}}
+    )
+    token = res["link"].split("#", 1)[1]
+    client = await hass_client_no_auth()
+    for _ in range(6):  # well past the lock limits (3/min, 5 s cooldown in this setup)
+        resp = await client.post("/api/guest_access/trigger", headers=auth(token), json={"item": 0, "action": "toggle"})
+        assert resp.status == 200
+    assert seen.count("light.porch") == 6
+
+    resp = await client.post("/api/guest_access/trigger", headers=auth(token), json={"item": 1, "action": "toggle"})
+    assert resp.status == 200
+    assert (await resp.json())["message"] == "Slow Light: sent"
+    release.set()
+    await hass.async_block_till_done()
+    assert "light.slow" in seen

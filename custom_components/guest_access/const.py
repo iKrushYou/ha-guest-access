@@ -73,6 +73,11 @@ def default_actions(domain: str) -> list[str]:
     return DEFAULT_ACTIONS.get(domain) or [a[0] for a in DOMAIN_ACTIONS[domain]]
 
 
+# Device types that open the home: these get the strict per-minute limit and the cooldown.
+SENSITIVE_DOMAINS = {"lock", "cover", "valve"}
+GENERAL_RATE_PER_MINUTE = 30  # everything else (lights, switches, ...)
+SERVICE_WAIT = 2.0  # seconds to wait for a device to confirm before answering the guest
+
 # Abuse protection
 FAIL_WINDOW = 600  # seconds
 FAIL_LIMIT_PER_IP = 10  # bad links from one address per window before it is blocked
